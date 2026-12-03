@@ -1,329 +1,252 @@
 """minecraft.jp の紹介文の頭に載せるバナー（1600x800）を描く。
 
-160x80 のドット絵を 10 倍に拡大し、光と題字を重ねる。
-ブロックの模様も人物もここで乱数から作った自前のもので、ゲームの素材は使っていない。
+右に斜めから見たブロックの浮島（等角の投影）、左に文字を置く。
+ブロックの模様も人物もここで乱数から作った自前のもので、ゲームの素材やロゴは使っていない。
 使い方: python make_banner.py banner.png
 """
-import math
 import random
 import re
 import sys
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-LW, LH, K = 160, 80, 10
-W, H = LW * K, LH * K
-BS = 8  # 1 ブロック = 8 ドット
+S = 2  # 2 倍で描いて縮める
+W, H = 1600 * S, 800 * S
 FONT = "C:/Windows/Fonts/NotoSansJP-VF.ttf"
-rnd = random.Random(20261204)
+rnd = random.Random(42)
+
+A = 36 * S  # 1 ブロックの横の半分
+HC = 40 * S  # 1 ブロックの高さ
+OX, OY = 1150 * S, 405 * S  # 島の原点（奥の角）の画面の位置
 
 
-def jitter(c, n):
+def P(x, y, z):
+    return (OX + (x - y) * A, OY + (x + y) * A / 2 - z * HC)
+
+
+def shade(c, k):
+    return tuple(max(0, min(255, round(v * k))) for v in c)
+
+
+def jit(c, n):
     v = rnd.randint(-n, n)
     return tuple(max(0, min(255, x + v)) for x in c)
 
 
-def mix(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+def lerp(p, q, t):
+    return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
 
 
-px = Image.new("RGB", (LW, LH))
-p = px.load()
-d = ImageDraw.Draw(px)
-
-# ---- 空: 上は夜の名残りの藍、地平線は夕焼けの橙 ----
-stops = [(0, (34, 40, 98)), (0.35, (92, 82, 160)), (0.62, (236, 128, 120)), (0.8, (255, 190, 120)), (1, (255, 222, 160))]
-for y in range(LH):
-    t = min(1, y / 58)
-    for k in range(len(stops) - 1):
-        if stops[k][0] <= t <= stops[k + 1][0]:
-            a, b = stops[k], stops[k + 1]
-            c = mix(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
-            break
-    for x in range(LW):
-        p[x, y] = c
-
-# 星（上のほうだけ）
-for _ in range(38):
-    x, y = rnd.randrange(LW), rnd.randrange(0, 18)
-    p[x, y] = mix(p[x, y], (255, 255, 240), rnd.choice([0.5, 0.8, 1.0]))
-
-# 沈みかけの四角い太陽
-sx, sy = 104, 40
-d.rectangle([sx - 6, sy - 6, sx + 6, sy + 6], fill=(255, 236, 170))
-d.rectangle([sx - 4, sy - 4, sx + 4, sy + 4], fill=(255, 250, 220))
-
-# 四角い雲（夕日で下側が染まる）
-for cx, cy, w in []:
-    d.rectangle([cx + 3, cy - 1, cx + w - 4, cy], fill=(255, 214, 200))
-    d.rectangle([cx, cy, cx + w, cy + 2], fill=(255, 196, 180))
-    d.rectangle([cx, cy + 3, cx + w, cy + 3], fill=(226, 130, 140))
-
-# 山を 3 段（遠いほど空の色に溶ける）
-for base, lo, hi, step, col in [(34, 30, 42, 2, (150, 110, 160)), (42, 38, 48, 2, (104, 96, 140)), (48, 45, 54, 2, (66, 92, 104))]:
-    h = base
-    for x in range(0, LW, step):
-        h = max(lo, min(hi, h + rnd.choice([-2, -2, 0, 2, 2])))
-        d.rectangle([x, h, x + step - 1, LH], fill=col)
+def face(draw, quad, color, k, n=4, noise=7, band=None):
+    """4 点の面を n x n に割り、升ごとに少し色を揺らして塗る（ブロックらしい模様）。
+    band=(色, 行数) なら上から何行かを別の色にする（草の縁）。"""
+    p0, p1, p2, p3 = quad  # p0-p1 が上の辺、p3-p2 が下の辺
+    for i in range(n):
+        for j in range(n):
+            a0, a1 = i / n, (i + 1) / n
+            b0, b1 = j / n, (j + 1) / n
+            top0, top1 = lerp(p0, p1, a0), lerp(p0, p1, a1)
+            bot0, bot1 = lerp(p3, p2, a0), lerp(p3, p2, a1)
+            q = [lerp(top0, bot0, b0), lerp(top1, bot1, b0), lerp(top1, bot1, b1), lerp(top0, bot0, b1)]
+            base = color
+            if band and j < band[1] + (1 if rnd.random() < 0.35 else 0):
+                base = band[0]
+            draw.polygon(q, fill=shade(jit(base, noise), k))
 
 
-def block(bx, by, kind):
-    """8x8 のブロックを 1 つ描く。模様は乱数で作る。"""
-    for yy in range(BS):
-        for xx in range(BS):
-            if kind == "grass":
-                edge = 2 + (rnd.random() < 0.5)
-                c = jitter((104, 172, 64), 14) if yy < edge else jitter((134, 96, 64), 12)
-            elif kind == "dirt":
-                c = jitter((126, 90, 60), 12)
-            elif kind == "stone":
-                c = jitter((120, 120, 128), 12)
-                if rnd.random() < 0.06:
-                    c = (92, 92, 100)
-            elif kind == "ore":
-                c = jitter((120, 120, 128), 12)
-                if (xx, yy) in ((2, 2), (3, 2), (5, 4), (2, 5), (3, 5), (5, 5)):
-                    c = jitter((90, 220, 210), 10)
-            elif kind == "gold":
-                c = jitter((120, 120, 128), 12)
-                if (xx, yy) in ((1, 1), (2, 1), (4, 3), (5, 3), (2, 5), (5, 6)):
-                    c = jitter((250, 210, 80), 10)
-            elif kind == "log":
-                c = jitter((104, 76, 48), 8) if xx not in (2, 5) else jitter((80, 58, 36), 6)
-            elif kind == "leaf":
-                c = jitter((56, 124, 56), 18)
-                if rnd.random() < 0.12:
-                    c = (36, 90, 40)
-                if rnd.random() < 0.03:
-                    c = (250, 170, 190)  # 花のついた葉
-            p[bx + xx, by + yy] = c
+def cuboid(draw, x, y, z, sx, sy, sz, top, side=None, band=None, n=4, noise=7):
+    side = side or top
+    t = [P(x, y, z + sz), P(x + sx, y, z + sz), P(x + sx, y + sy, z + sz), P(x, y + sy, z + sz)]
+    face(draw, [t[0], t[1], t[2], t[3]], top, 1.0, n, noise)
+    # 左の面（+y 側）
+    face(draw, [P(x, y + sy, z + sz), P(x + sx, y + sy, z + sz), P(x + sx, y + sy, z), P(x, y + sy, z)], side, 0.82, n, noise, band)
+    # 右の面（+x 側）
+    face(draw, [P(x + sx, y + sy, z + sz), P(x + sx, y, z + sz), P(x + sx, y, z), P(x + sx, y + sy, z)], side, 0.64, n, noise, band)
 
 
-# ---- 手前の地面 ----
-cols = LW // BS
-heights = []
-hh = 4
-for i in range(cols):
-    hh = max(3, min(5, hh + rnd.choice([-1, 0, 0, 0, 1])))
-    heights.append(hh)
-heights[3:7] = [4, 4, 4, 4]
-heights[12:16] = [4, 4, 4, 4]
-for i, n in enumerate(heights):
-    for j in range(n):
-        by = LH - (j + 1) * BS
-        if j == n - 1:
+GRASS, DIRT, STONE = (118, 182, 74), (134, 96, 66), (128, 128, 134)
+LOG, LEAF, SAND, WATER = (112, 84, 54), (66, 140, 62), (222, 208, 150), (70, 140, 220)
+ORE = [(90, 214, 206), (246, 206, 84)]
+
+# ---- 島の形 ----
+NX, NY = 10, 8
+top = {}
+for x in range(NX):
+    for y in range(NY):
+        h = 4
+        if x <= 2 and y <= 2:
+            h = 5  # 奥の小高い丘
+        if x >= 7 and y <= 1:
+            h = 5
+        top[(x, y)] = h
+pond = {(1, 5), (2, 5), (1, 6), (2, 6), (3, 6)}
+for c in pond:
+    top[c] = 3
+
+blocks = []  # (x, y, z, 種類)
+for (x, y), h in top.items():
+    for z in range(h):
+        if z == h - 1 and (x, y) not in pond:
             kind = "grass"
-        elif j >= n - 3:
+        elif z >= h - 2:
             kind = "dirt"
         else:
-            kind = rnd.choice(["stone", "stone", "stone", "ore", "gold"])
-        block(i * BS, by, kind)
+            kind = "ore" if rnd.random() < 0.12 else "stone"
+        blocks.append((x, y, z, kind))
+    if (x, y) in pond:
+        blocks.append((x, y, h, "water"))
+# 岸の砂
+for c in [(0, 5), (0, 6), (1, 7), (2, 7), (3, 7), (4, 6), (3, 5), (1, 4), (2, 4)]:
+    blocks = [b for b in blocks if not (b[0], b[1]) == c or b[2] != top[c] - 1]
+    blocks.append((c[0], c[1], top[c] - 1, "sand"))
+
+# 木（奥に 2 本）
+trees = [(1, 1), (8, 0)]
+for tx, ty in trees:
+    z0 = top[(tx, ty)]
+    for k in range(2):
+        blocks.append((tx, ty, z0 + k, "log"))
+    for dx in range(-1, 2):
+        for dy in range(-1, 2):
+            for dz in (2, 3):
+                if dz == 3 and abs(dx) + abs(dy) == 2:
+                    continue
+                if (dx, dy) == (0, 0) and dz == 2:
+                    continue
+                if 0 <= tx + dx < NX and 0 <= ty + dy < NY:
+                    blocks.append((tx + dx, ty + dy, z0 + dz, "leaf"))
+    blocks.append((tx, ty, z0 + 4, "leaf"))
 
 
-def ground(i):
-    return LH - heights[i] * BS
+img = Image.new("RGB", (W, H))
+bg = ImageDraw.Draw(img)
+# 空: 上の青から下の白へ
+for y in range(H):
+    t = y / H
+    bg.line([(0, y), (W, y)], fill=(round(150 + 95 * t), round(200 + 48 * t), round(244 + 9 * t)))
+img = img.convert("RGBA")
+
+# やわらかい雲
+cl = Image.new("RGBA", img.size, (255, 255, 255, 0))
+cd = ImageDraw.Draw(cl)
+for cx, cy, rx, ry in [(560, 620, 260, 46), (1480, 170, 200, 36), (900, 700, 320, 40), (240, 180, 180, 30)]:
+    cd.ellipse([(cx - rx) * S, (cy - ry) * S, (cx + rx) * S, (cy + ry) * S], fill=(255, 255, 255, 150))
+img = Image.alpha_composite(img, cl.filter(ImageFilter.GaussianBlur(24 * S)))
+
+# 島の下の影
+shd = Image.new("RGBA", img.size, (40, 70, 120, 0))
+sx0, sy0 = P(NX / 2, NY / 2, -4)
+ImageDraw.Draw(shd).ellipse([sx0 - 420 * S, sy0 - 40 * S, sx0 + 420 * S, sy0 + 70 * S], fill=(40, 70, 120, 70))
+img = Image.alpha_composite(img, shd.filter(ImageFilter.GaussianBlur(40 * S)))
+
+d = ImageDraw.Draw(img)
+
+# 人（小さな直方体の組み合わせ）
+people = []
 
 
-# 草と花（地面の上に 1〜2 ドット）
-for x in range(LW):
-    gy = ground(x // BS)
-    r = rnd.random()
-    if r < 0.18:
-        p[x, gy - 1] = jitter((84, 156, 56), 10)
-    elif r < 0.24:
-        p[x, gy - 1] = (70, 140, 50)
-        p[x, gy - 2] = rnd.choice([(240, 70, 70), (250, 220, 70), (170, 120, 240), (255, 255, 255)])
-
-# 木（両端）
-for i in (0, 19):
-    gy = ground(i)
-    for k in range(3):
-        block(i * BS, gy - (k + 1) * BS, "log")
-    for dy, span in [(2, 2), (3, 2), (4, 1)]:
-        for dx in range(-span, span + 1):
-            if 0 <= i + dx < cols:
-                block((i + dx) * BS, gy - (dy + 1) * BS, "leaf")
-
-# 灯り（柵の柱にランタン）を 2 本
-lamps = []
-for i, off in ((8, 3), (11, 4)):
-    gy = ground(i)
-    x = i * BS + off
-    d.rectangle([x, gy - 7, x, gy - 1], fill=(96, 70, 44))
-    d.rectangle([x - 1, gy - 10, x + 1, gy - 8], fill=(60, 50, 44))
-    p[x, gy - 9] = (255, 220, 120)
-    lamps.append((x, gy - 9))
+def person(x, y, shirt, pants, hair, skin=(232, 188, 150)):
+    z = top[(int(x), int(y))]
+    w = 0.5
+    parts = [
+        (x + 0.25, y + 0.38, z, 0.5, 0.24, 0.7, pants),          # 脚
+        (x + 0.25, y + 0.38, z + 0.7, 0.5, 0.24, 0.75, shirt),   # 胴
+        (x + 0.05, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, shirt),   # 腕
+        (x + 0.75, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, shirt),
+        (x + 0.25, y + 0.25, z + 1.45, 0.5, 0.5, 0.5, skin),     # 頭
+        (x + 0.25, y + 0.25, z + 1.83, 0.5, 0.5, 0.12, hair),    # 髪
+    ]
+    for prt in parts:
+        people.append(prt)
+    return P(x + 0.5, y + 0.5, z + 2.1)
 
 
-def person(x, gy, shirt, pants, hair, skin=(236, 190, 150), face_left=False):
-    """2 ブロックより少し低い人（幅 8・高さ 15 ドット）。"""
-    y = gy - 15
-    d.rectangle([x + 2, y, x + 5, y + 3], fill=skin)
-    d.rectangle([x + 2, y, x + 5, y], fill=hair)
-    if face_left:
-        p[x + 2, y + 1] = hair
+# 描く順: 奥（x+y が小さい）から、同じなら下から
+order = {"stone": STONE, "dirt": DIRT, "grass": GRASS, "sand": SAND, "log": LOG, "leaf": LEAF}
+items = []
+for x, y, z, kind in blocks:
+    items.append((x + y, z, ("block", x, y, z, kind)))
+head_a = person(5, 5, (40, 160, 150), (54, 70, 136), (74, 50, 34))
+head_b = person(7, 3, (236, 140, 64), (70, 70, 84), (36, 34, 40))
+# 花（細い茎と小さな花びら）
+for fx, fy, col in [(4.3, 2.4, (240, 80, 80)), (6.2, 6.4, (250, 214, 70)), (8.4, 5.2, (176, 120, 240)), (3.6, 3.6, (255, 255, 255)), (7.6, 6.7, (240, 80, 80)), (5.7, 1.5, (250, 214, 70))]:
+    z = top[(int(fx), int(fy))]
+    people.append((fx, fy, z, 0.08, 0.08, 0.35, (70, 140, 50)))
+    people.append((fx - 0.06, fy - 0.06, z + 0.35, 0.2, 0.2, 0.14, col))
+for prt in people:
+    x, y, z = prt[0], prt[1], prt[2]
+    items.append((x + y + 0.6, z, ("part",) + prt))
+items.sort(key=lambda it: (it[0], it[1]))
+
+water_faces = []
+for _, _, it in items:
+    if it[0] == "block":
+        _, x, y, z, kind = it
+        if kind == "water":
+            cuboid(d, x, y, z, 1, 1, 0.85, WATER, shade(WATER, 0.9), noise=4)
+            continue
+        if kind == "grass":
+            cuboid(d, x, y, z, 1, 1, 1, GRASS, DIRT, band=(GRASS, 1))
+        elif kind == "ore":
+            cuboid(d, x, y, z, 1, 1, 1, STONE, STONE)
+            c = rnd.choice(ORE)
+            for fx in (0.3, 0.62):
+                q = P(x + 1, y + fx, z + 0.6 - fx * 0.3)
+                d.rectangle([q[0] - 5 * S, q[1] - 5 * S, q[0] + 5 * S, q[1] + 5 * S], fill=shade(c, 0.7))
+        elif kind == "leaf":
+            cuboid(d, x, y, z, 1, 1, 1, LEAF, LEAF, noise=14)
+        else:
+            cuboid(d, x, y, z, 1, 1, 1, order[kind], order[kind])
     else:
-        p[x + 5, y + 1] = hair
-    ex = x + 2 if face_left else x + 4
-    p[ex, y + 2] = (40, 40, 60)
-    d.rectangle([x + 2, y + 4, x + 5, y + 9], fill=shirt)
-    d.rectangle([x, y + 4, x + 1, y + 9], fill=shirt)
-    d.rectangle([x + 6, y + 4, x + 7, y + 9], fill=shirt)
-    d.rectangle([x, y + 9, x + 1, y + 9], fill=skin)
-    d.rectangle([x + 6, y + 9, x + 7, y + 9], fill=skin)
-    d.rectangle([x + 2, y + 10, x + 5, y + 14], fill=pants)
-    d.line([x + 4, y + 11, x + 4, y + 14], fill=tuple(max(0, c - 30) for c in pants))
+        _, x, y, z, sx, sy, sz, col = it
+        cuboid(d, x, y, z, sx, sy, sz, col, col, n=1, noise=0)
+
+# 声: 話している人から、聞いている人のほうへ広がる弧
+vo = Image.new("RGBA", img.size, (0, 0, 0, 0))
+vd = ImageDraw.Draw(vo)
+cx, cy = head_a
+for r, a in [(34, 255), (62, 200), (90, 140)]:
+    rr = r * S
+    vd.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=-45, end=15, fill=(255, 255, 255, a), width=5 * S)
+img = Image.alpha_composite(img, vo)
 
 
-ax, bx = 4 * BS + 4, 14 * BS - 4
-person(ax, ground(4), (38, 166, 154), (52, 72, 140), (70, 46, 30))
-person(bx, ground(14), (240, 140, 60), (70, 70, 80), (30, 30, 36), face_left=True)
-
-# 話している人の頭の上に、音の波のしるし
-wx, wy = ax - 1, ground(4) - 24
-for k, hgt in enumerate([1, 3, 5, 3, 1]):
-    top_ = wy + (5 - hgt) // 2
-    d.rectangle([wx + k * 2, top_, wx + k * 2, top_ + hgt - 1], fill=(255, 255, 255))
-# 聞いている人の頭の上に「！」
-d.rectangle([bx + 3, ground(14) - 24, bx + 4, ground(14) - 21], fill=(255, 230, 120))
-d.rectangle([bx + 3, ground(14) - 19, bx + 4, ground(14) - 19], fill=(255, 230, 120))
-
-# ---- 拡大して、光を重ねる ----
-img = px.resize((W, H), Image.NEAREST).convert("RGBA")
-
-
-def glow(points, color, radius, alpha):
-    g = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    gd = ImageDraw.Draw(g)
-    for x, y, r in points:
-        gd.ellipse([x - r, y - r, x + r, y + r], fill=color + (alpha,))
-    return g.filter(ImageFilter.GaussianBlur(radius))
-
-
-# 太陽の光の輪と、斜めの光の筋
-img = Image.alpha_composite(img, glow([(sx * K + 5, sy * K + 5, 160)], (255, 200, 140), 90, 120))
-rays = Image.new("RGBA", img.size, (0, 0, 0, 0))
-rd = ImageDraw.Draw(rays)
-ox, oy = sx * K + 5, sy * K + 5
-for ang in range(200, 341, 18):
-    a1, a2 = math.radians(ang - 3), math.radians(ang + 3)
-    rd.polygon([(ox, oy), (ox + 1400 * math.cos(a1), oy + 1400 * math.sin(a1)), (ox + 1400 * math.cos(a2), oy + 1400 * math.sin(a2))], fill=(255, 230, 180, 26))
-img = Image.alpha_composite(img, rays.filter(ImageFilter.GaussianBlur(12)))
-
-# ランタンの灯り
-img = Image.alpha_composite(img, glow([(x * K + 5, y * K + 5, 60) for x, y in lamps], (255, 200, 110), 30, 130))
-
-# 声の届く輪
-ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
-od = ImageDraw.Draw(ov)
-cx, cy = (ax + 7) * K, (ground(4) - 12) * K
-for r, a in [(60, 230), (110, 180), (160, 130), (210, 80)]:
-    od.arc([cx - r, cy - r, cx + r, cy + r], start=-50, end=50, fill=(255, 255, 255, a), width=8)
-img = Image.alpha_composite(img, ov.filter(ImageFilter.GaussianBlur(1)))
-img = Image.alpha_composite(img, glow([(cx + 110, cy, 30)], (180, 255, 240), 40, 60))
-
-# 舞う光の粒（四角）
-sp = Image.new("RGBA", img.size, (0, 0, 0, 0))
-spd = ImageDraw.Draw(sp)
-n = 0
-while n < 40:
-    x, y = rnd.randrange(30, W - 30), rnd.randrange(270, 560)
-    if y > ground(min(cols - 1, x // K // BS)) * K - 30:
-        continue
-    n += 1
-    s = rnd.choice([6, 8, 10])
-    spd.rectangle([x, y, x + s, y + s], fill=rnd.choice([(255, 240, 170), (190, 255, 240)]) + (rnd.randint(110, 210),))
-img = Image.alpha_composite(img, glow([], (0, 0, 0), 1, 0))
-img = Image.alpha_composite(img, sp.filter(ImageFilter.GaussianBlur(4)))
-img = Image.alpha_composite(img, sp)
-
-# 周りを少し暗く（視線を真ん中へ）
-vig = Image.new("L", img.size, 0)
-ImageDraw.Draw(vig).ellipse([-260, -220, W + 260, H + 260], fill=255)
-vig = ImageChops.invert(vig.filter(ImageFilter.GaussianBlur(160)))
-dark = Image.new("RGBA", img.size, (14, 10, 36, 0))
-dark.putalpha(vig.point(lambda v: int(v * 0.75)))
-img = Image.alpha_composite(img, dark)
-
-
-# ---- 題字 ----
+# ---- 文字（左側） ----
 def font(size, weight):
-    f = ImageFont.truetype(FONT, size)
+    f = ImageFont.truetype(FONT, size * S)
     f.set_variation_by_axes([weight])
     return f
 
 
-def layout(text, f, track):
-    parts = []
+def put(draw, text, x, y, f, fill, track=0):
+    """和文は墨の幅で詰め、英数字はひとかたまりで置く。"""
     for ch in re.findall(r"[!-~]+| |.", text):
         if ch == " ":
-            parts.append((ch, 0, f.size // 3))
-        else:
-            l, _, r, _ = f.getbbox(ch)
-            parts.append((ch, l, r - l))
-    return parts, sum(w for _, _, w in parts) + track * (len(parts) - 1)
+            x += f.size // 3
+            continue
+        l, _, r, _ = f.getbbox(ch)
+        draw.text((x - l, y), ch, font=f, fill=fill)
+        x += (r - l) + track
+    return x
 
 
-def draw_tight(draw, text, y, f, fill, track, stroke=0, stroke_fill=None):
-    parts, w = layout(text, f, track)
-    x = (W - w) / 2
-    for ch, l, cw in parts:
-        if ch != " ":
-            draw.text((x - l, y), ch, font=f, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
-        x += cw + track
-    return (W - w) / 2, w
-
-
-title = "話しかけないと、はじまらない。"
+d = ImageDraw.Draw(img)
+LX = 96 * S
+NAVY = (22, 30, 58)
+put(d, "SURVIVAL  ·  VOICE CHAT ONLY  ·  26.3", LX, 214 * S, font(20, 700), (52, 112, 200), 0)
 tf = font(76, 900)
-TY, TR = 52, 15
+put(d, "話しかけないと、", LX, 252 * S, tf, NAVY, 2 * S)
+put(d, "はじまらない。", LX, 352 * S, tf, NAVY, 2 * S)
+bf = font(26, 500)
+put(d, "チャットのない、声だけのサバイバル。", LX, 478 * S, bf, (60, 70, 96), 1 * S)
+put(d, "近くにいる人の声だけが聞こえます。", LX, 520 * S, bf, (60, 70, 96), 1 * S)
+# 接続先の札
+af = font(24, 700)
+addr = "mc.kawasaki-n3t.f5.si"
+aw = d.textlength(addr, font=af)
+d.rounded_rectangle([LX, 590 * S, LX + aw + 48 * S, 646 * S], radius=28 * S, fill=NAVY)
+d.text((LX + 24 * S, 600 * S), addr, font=af, fill=(255, 255, 255))
 
-# 影
-sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
-draw_tight(ImageDraw.Draw(sh), title, TY + 10, tf, (10, 8, 40, 200), TR, stroke=14, stroke_fill=(10, 8, 40, 200))
-img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(10)))
-# 二重の縁取り（外は金、内は濃紺）
-ol = Image.new("RGBA", img.size, (0, 0, 0, 0))
-draw_tight(ImageDraw.Draw(ol), title, TY, tf, (255, 210, 110, 255), TR, stroke=14, stroke_fill=(255, 210, 110, 255))
-img = Image.alpha_composite(img, ol)
-ol = Image.new("RGBA", img.size, (0, 0, 0, 0))
-draw_tight(ImageDraw.Draw(ol), title, TY, tf, (30, 26, 70, 255), TR, stroke=9, stroke_fill=(30, 26, 70, 255))
-img = Image.alpha_composite(img, ol)
-# 中身は白から淡い金へのグラデーション
-mask = Image.new("L", img.size, 0)
-draw_tight(ImageDraw.Draw(mask), title, TY, tf, 255, TR)
-grad = Image.new("RGBA", img.size)
-gd = ImageDraw.Draw(grad)
-for y in range(H):
-    t = max(0, min(1, (y - TY - 20) / 95))
-    gd.line([(0, y), (W, y)], fill=mix((255, 255, 255), (255, 226, 150), t) + (255,))
-img.paste(grad, (0, 0), mask)
-
-# ---- 下の札 ----
-sub = "チャットのない、声だけのサバイバル"
-sf = font(34, 700)
-_, sw = layout(sub, sf, 3)
-bx0, by0 = (W - sw) / 2 - 44, 186
-bx1, by1 = bx0 + sw + 88, by0 + 64
-band = Image.new("RGBA", img.size, (0, 0, 0, 0))
-bd = ImageDraw.Draw(band)
-bd.rectangle([bx0, by0, bx1, by1], fill=(22, 18, 56, 200))
-bd.rectangle([bx0, by0, bx1, by1], outline=(255, 210, 110, 255), width=4)
-bd.rectangle([bx0 + 8, by0 + 8, bx1 - 8, by1 - 8], outline=(255, 210, 110, 90), width=2)
-for x0 in (bx0, bx1):  # 両端の菱形の飾り
-    cy0 = (by0 + by1) / 2
-    bd.polygon([(x0, cy0 - 14), (x0 + 14, cy0), (x0, cy0 + 14), (x0 - 14, cy0)], fill=(255, 210, 110, 255))
-    bd.polygon([(x0, cy0 - 6), (x0 + 6, cy0), (x0, cy0 + 6), (x0 - 6, cy0)], fill=(22, 18, 56, 255))
-img = Image.alpha_composite(img, band)
-draw_tight(ImageDraw.Draw(img), sub, by0 + 8, sf, (255, 240, 200), 3)
-
-# 外枠（ドットの額縁）
-fr = ImageDraw.Draw(img)
-fr.rectangle([0, 0, W - 1, H - 1], outline=(30, 24, 60), width=10)
-fr.rectangle([10, 10, W - 11, H - 11], outline=(255, 210, 110), width=4)
-for x0, y0 in ((10, 10), (W - 30, 10), (10, H - 30), (W - 30, H - 30)):
-    fr.rectangle([x0, y0, x0 + 20, y0 + 20], fill=(255, 210, 110))
-    fr.rectangle([x0 + 6, y0 + 6, x0 + 14, y0 + 14], fill=(30, 24, 60))
-
-img.convert("RGB").save(sys.argv[1], optimize=True)
+img = img.resize((W // S, H // S), Image.LANCZOS).convert("RGB")
+img.save(sys.argv[1], optimize=True)
 print(sys.argv[1], img.size)
