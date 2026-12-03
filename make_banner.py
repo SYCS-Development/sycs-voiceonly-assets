@@ -41,7 +41,7 @@ def night(c, lit=False):
     """夜の色にする（暗く、青く）。灯りそのものは明るいまま。"""
     if lit:
         return c
-    return (round(c[0] * 0.46 + 8), round(c[1] * 0.50 + 12), round(c[2] * 0.56 + 34))
+    return (round(c[0] * 0.36 + 4), round(c[1] * 0.40 + 7), round(c[2] * 0.46 + 22))
 
 
 def face(draw, quad, color, k, n=4, noise=7, band=None, lit=False):
@@ -130,7 +130,7 @@ bg = ImageDraw.Draw(img)
 # 空: 上の青から下の白へ
 for y in range(H):
     t = y / H
-    bg.line([(0, y), (W, y)], fill=(round(8 + 26 * t), round(12 + 34 * t), round(34 + 60 * t)))
+    bg.line([(0, y), (W, y)], fill=(round(5 + 12 * t), round(7 + 16 * t), round(20 + 32 * t)))
 img = img.convert("RGBA")
 
 # 星と月
@@ -139,22 +139,22 @@ sd_ = ImageDraw.Draw(st)
 for _ in range(160):
     x, y = rnd.randrange(W), rnd.randrange(int(H * 0.75))
     r = rnd.choice([1, 1, 2, 2, 3]) * S
-    sd_.rectangle([x, y, x + r, y + r], fill=(255, 255, 255, rnd.randint(90, 230)))
+    sd_.rectangle([x, y, x + r, y + r], fill=(255, 255, 255, rnd.randint(60, 200)))
 img = Image.alpha_composite(img, st)
 mx, my = 860 * S, 120 * S
 mg = Image.new("RGBA", img.size, (200, 220, 255, 0))
-ImageDraw.Draw(mg).ellipse([mx - 140 * S, my - 140 * S, mx + 140 * S, my + 140 * S], fill=(200, 220, 255, 70))
+ImageDraw.Draw(mg).ellipse([mx - 140 * S, my - 140 * S, mx + 140 * S, my + 140 * S], fill=(200, 220, 255, 34))
 img = Image.alpha_composite(img, mg.filter(ImageFilter.GaussianBlur(50 * S)))
 md = ImageDraw.Draw(img)
-md.rectangle([mx - 34 * S, my - 34 * S, mx + 34 * S, my + 34 * S], fill=(236, 240, 252))
+md.rectangle([mx - 30 * S, my - 30 * S, mx + 30 * S, my + 30 * S], fill=(214, 222, 240))
 for ox_, oy_, s_ in [(-14, -10, 12), (10, 8, 10), (-4, 16, 6)]:
-    md.rectangle([mx + ox_ * S, my + oy_ * S, mx + (ox_ + s_) * S, my + (oy_ + s_) * S], fill=(206, 214, 236))
+    md.rectangle([mx + ox_ * S, my + oy_ * S, mx + (ox_ + s_) * S, my + (oy_ + s_) * S], fill=(184, 194, 220))
 
 # やわらかい雲
 cl = Image.new("RGBA", img.size, (255, 255, 255, 0))
 cd = ImageDraw.Draw(cl)
 for cx, cy, rx, ry in [(560, 620, 260, 46), (1480, 170, 200, 36), (900, 700, 320, 40), (240, 180, 180, 30)]:
-    cd.ellipse([(cx - rx) * S, (cy - ry) * S, (cx + rx) * S, (cy + ry) * S], fill=(110, 130, 190, 70))
+    cd.ellipse([(cx - rx) * S, (cy - ry) * S, (cx + rx) * S, (cy + ry) * S], fill=(70, 86, 140, 28))
 img = Image.alpha_composite(img, cl.filter(ImageFilter.GaussianBlur(24 * S)))
 
 # 島の下の影
@@ -237,8 +237,8 @@ for _, _, it in items:
 gl = Image.new("RGBA", img.size, (255, 190, 100, 0))
 gld = ImageDraw.Draw(gl)
 for lx, ly in lamps:
-    gld.ellipse([lx - 150 * S, ly - 110 * S, lx + 150 * S, ly + 150 * S], fill=(255, 190, 100, 70))
-    gld.ellipse([lx - 50 * S, ly - 50 * S, lx + 50 * S, ly + 50 * S], fill=(255, 210, 140, 120))
+    gld.ellipse([lx - 150 * S, ly - 110 * S, lx + 150 * S, ly + 150 * S], fill=(255, 180, 90, 60))
+    gld.ellipse([lx - 50 * S, ly - 50 * S, lx + 50 * S, ly + 50 * S], fill=(255, 200, 130, 100))
 img = Image.alpha_composite(img, gl.filter(ImageFilter.GaussianBlur(34 * S)))
 d = ImageDraw.Draw(img)
 
@@ -275,14 +275,14 @@ def put(draw, text, x, y, f, fill, track=0):
 d = ImageDraw.Draw(img)
 LX = 96 * S
 NAVY = (22, 30, 58)
-WHITE = (242, 245, 255)
+WHITE = (236, 240, 252)
 put(d, "SURVIVAL  ·  VOICE CHAT ONLY  ·  26.3", LX, 214 * S, font(20, 700), (140, 196, 255), 0)
 tf = font(76, 900)
 put(d, "話しかけないと、", LX, 252 * S, tf, WHITE, 2 * S)
 put(d, "はじまらない。", LX, 352 * S, tf, WHITE, 2 * S)
 bf = font(26, 500)
-put(d, "チャットのない、声だけのサバイバル。", LX, 478 * S, bf, (188, 198, 226), 1 * S)
-put(d, "近くにいる人の声だけが聞こえます。", LX, 520 * S, bf, (188, 198, 226), 1 * S)
+put(d, "チャットのない、声だけのサバイバル。", LX, 478 * S, bf, (158, 168, 198), 1 * S)
+put(d, "近くにいる人の声だけが聞こえます。", LX, 520 * S, bf, (158, 168, 198), 1 * S)
 # 接続先の札
 af = font(24, 700)
 addr = "mc.kawasaki-n3t.f5.si"
