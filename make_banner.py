@@ -37,7 +37,14 @@ def lerp(p, q, t):
     return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
 
 
-def face(draw, quad, color, k, n=4, noise=7, band=None):
+def night(c, lit=False):
+    """夜の色にする（暗く、青く）。灯りそのものは明るいまま。"""
+    if lit:
+        return c
+    return (round(c[0] * 0.46 + 8), round(c[1] * 0.50 + 12), round(c[2] * 0.56 + 34))
+
+
+def face(draw, quad, color, k, n=4, noise=7, band=None, lit=False):
     """4 点の面を n x n に割り、升ごとに少し色を揺らして塗る（ブロックらしい模様）。
     band=(色, 行数) なら上から何行かを別の色にする（草の縁）。"""
     p0, p1, p2, p3 = quad  # p0-p1 が上の辺、p3-p2 が下の辺
@@ -51,17 +58,17 @@ def face(draw, quad, color, k, n=4, noise=7, band=None):
             base = color
             if band and j < band[1] + (1 if rnd.random() < 0.35 else 0):
                 base = band[0]
-            draw.polygon(q, fill=shade(jit(base, noise), k))
+            draw.polygon(q, fill=night(shade(jit(base, noise), k), lit))
 
 
-def cuboid(draw, x, y, z, sx, sy, sz, top, side=None, band=None, n=4, noise=7):
+def cuboid(draw, x, y, z, sx, sy, sz, top, side=None, band=None, n=4, noise=7, lit=False):
     side = side or top
     t = [P(x, y, z + sz), P(x + sx, y, z + sz), P(x + sx, y + sy, z + sz), P(x, y + sy, z + sz)]
-    face(draw, [t[0], t[1], t[2], t[3]], top, 1.0, n, noise)
+    face(draw, [t[0], t[1], t[2], t[3]], top, 1.0, n, noise, lit=lit)
     # 左の面（+y 側）
-    face(draw, [P(x, y + sy, z + sz), P(x + sx, y + sy, z + sz), P(x + sx, y + sy, z), P(x, y + sy, z)], side, 0.82, n, noise, band)
+    face(draw, [P(x, y + sy, z + sz), P(x + sx, y + sy, z + sz), P(x + sx, y + sy, z), P(x, y + sy, z)], side, 0.82, n, noise, band, lit)
     # 右の面（+x 側）
-    face(draw, [P(x + sx, y + sy, z + sz), P(x + sx, y, z + sz), P(x + sx, y, z), P(x + sx, y + sy, z)], side, 0.64, n, noise, band)
+    face(draw, [P(x + sx, y + sy, z + sz), P(x + sx, y, z + sz), P(x + sx, y, z), P(x + sx, y + sy, z)], side, 0.64, n, noise, band, lit)
 
 
 GRASS, DIRT, STONE = (118, 182, 74), (134, 96, 66), (128, 128, 134)
@@ -123,20 +130,37 @@ bg = ImageDraw.Draw(img)
 # 空: 上の青から下の白へ
 for y in range(H):
     t = y / H
-    bg.line([(0, y), (W, y)], fill=(round(150 + 95 * t), round(200 + 48 * t), round(244 + 9 * t)))
+    bg.line([(0, y), (W, y)], fill=(round(8 + 26 * t), round(12 + 34 * t), round(34 + 60 * t)))
 img = img.convert("RGBA")
+
+# 星と月
+st = Image.new("RGBA", img.size, (255, 255, 255, 0))
+sd_ = ImageDraw.Draw(st)
+for _ in range(160):
+    x, y = rnd.randrange(W), rnd.randrange(int(H * 0.75))
+    r = rnd.choice([1, 1, 2, 2, 3]) * S
+    sd_.rectangle([x, y, x + r, y + r], fill=(255, 255, 255, rnd.randint(90, 230)))
+img = Image.alpha_composite(img, st)
+mx, my = 860 * S, 120 * S
+mg = Image.new("RGBA", img.size, (200, 220, 255, 0))
+ImageDraw.Draw(mg).ellipse([mx - 140 * S, my - 140 * S, mx + 140 * S, my + 140 * S], fill=(200, 220, 255, 70))
+img = Image.alpha_composite(img, mg.filter(ImageFilter.GaussianBlur(50 * S)))
+md = ImageDraw.Draw(img)
+md.rectangle([mx - 34 * S, my - 34 * S, mx + 34 * S, my + 34 * S], fill=(236, 240, 252))
+for ox_, oy_, s_ in [(-14, -10, 12), (10, 8, 10), (-4, 16, 6)]:
+    md.rectangle([mx + ox_ * S, my + oy_ * S, mx + (ox_ + s_) * S, my + (oy_ + s_) * S], fill=(206, 214, 236))
 
 # やわらかい雲
 cl = Image.new("RGBA", img.size, (255, 255, 255, 0))
 cd = ImageDraw.Draw(cl)
 for cx, cy, rx, ry in [(560, 620, 260, 46), (1480, 170, 200, 36), (900, 700, 320, 40), (240, 180, 180, 30)]:
-    cd.ellipse([(cx - rx) * S, (cy - ry) * S, (cx + rx) * S, (cy + ry) * S], fill=(255, 255, 255, 150))
+    cd.ellipse([(cx - rx) * S, (cy - ry) * S, (cx + rx) * S, (cy + ry) * S], fill=(110, 130, 190, 70))
 img = Image.alpha_composite(img, cl.filter(ImageFilter.GaussianBlur(24 * S)))
 
 # 島の下の影
-shd = Image.new("RGBA", img.size, (40, 70, 120, 0))
+shd = Image.new("RGBA", img.size, (0, 0, 12, 0))
 sx0, sy0 = P(NX / 2, NY / 2, -4)
-ImageDraw.Draw(shd).ellipse([sx0 - 420 * S, sy0 - 40 * S, sx0 + 420 * S, sy0 + 70 * S], fill=(40, 70, 120, 70))
+ImageDraw.Draw(shd).ellipse([sx0 - 420 * S, sy0 - 40 * S, sx0 + 420 * S, sy0 + 70 * S], fill=(0, 0, 12, 120))
 img = Image.alpha_composite(img, shd.filter(ImageFilter.GaussianBlur(40 * S)))
 
 d = ImageDraw.Draw(img)
@@ -173,6 +197,13 @@ for fx, fy, col in [(6.2, 6.4, (250, 214, 70)), (8.4, 5.2, (176, 120, 240)), (3.
     z = top[(int(fx), int(fy))]
     people.append((fx, fy, z, 0.08, 0.08, 0.35, (70, 140, 50)))
     people.append((fx - 0.06, fy - 0.06, z + 0.35, 0.2, 0.2, 0.14, col))
+# 灯りの柱（上にランタン）
+lamps = []
+for lx, ly in [(8, 1), (3, 2), (8, 6)]:
+    z = top[(lx, ly)]
+    people.append((lx + 0.45, ly + 0.45, z, 0.1, 0.1, 1.1, LOG))
+    people.append((lx + 0.33, ly + 0.33, z + 1.1, 0.34, 0.34, 0.34, (255, 214, 130), "lit"))
+    lamps.append(P(lx + 0.5, ly + 0.5, z + 1.27))
 for prt in people:
     x, y, z = prt[0], prt[1], prt[2]
     items.append((x + y + 0.6, z, ("part",) + prt))
@@ -192,14 +223,24 @@ for _, _, it in items:
             c = rnd.choice(ORE)
             for fx in (0.3, 0.62):
                 q = P(x + 1, y + fx, z + 0.6 - fx * 0.3)
-                d.rectangle([q[0] - 5 * S, q[1] - 5 * S, q[0] + 5 * S, q[1] + 5 * S], fill=shade(c, 0.7))
+                d.rectangle([q[0] - 5 * S, q[1] - 5 * S, q[0] + 5 * S, q[1] + 5 * S], fill=night(shade(c, 0.9)))
         elif kind == "leaf":
             cuboid(d, x, y, z, 1, 1, 1, LEAF, LEAF, noise=14)
         else:
             cuboid(d, x, y, z, 1, 1, 1, order[kind], order[kind])
     else:
-        _, x, y, z, sx, sy, sz, col = it
-        cuboid(d, x, y, z, sx, sy, sz, col, col, n=1, noise=0)
+        _, x, y, z, sx, sy, sz, col = it[:8]
+        lit = len(it) > 8
+        cuboid(d, x, y, z, sx, sy, sz, col, shade(col, 1.1) if lit else col, n=1, noise=0, lit=lit)
+
+# 灯りの光（暖色）と、足もとの明るみ
+gl = Image.new("RGBA", img.size, (255, 190, 100, 0))
+gld = ImageDraw.Draw(gl)
+for lx, ly in lamps:
+    gld.ellipse([lx - 150 * S, ly - 110 * S, lx + 150 * S, ly + 150 * S], fill=(255, 190, 100, 70))
+    gld.ellipse([lx - 50 * S, ly - 50 * S, lx + 50 * S, ly + 50 * S], fill=(255, 210, 140, 120))
+img = Image.alpha_composite(img, gl.filter(ImageFilter.GaussianBlur(34 * S)))
+d = ImageDraw.Draw(img)
 
 # 声: 話している人から、聞いている人のほうへ広がる弧
 vo = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -208,6 +249,7 @@ cx, cy = head_a
 for r, a in [(34, 255), (62, 200), (90, 140)]:
     rr = r * S
     vd.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=-45, end=15, fill=(255, 255, 255, a), width=5 * S)
+img = Image.alpha_composite(img, vo.filter(ImageFilter.GaussianBlur(6 * S)))
 img = Image.alpha_composite(img, vo)
 
 
@@ -233,19 +275,20 @@ def put(draw, text, x, y, f, fill, track=0):
 d = ImageDraw.Draw(img)
 LX = 96 * S
 NAVY = (22, 30, 58)
-put(d, "SURVIVAL  ·  VOICE CHAT ONLY  ·  26.3", LX, 214 * S, font(20, 700), (52, 112, 200), 0)
+WHITE = (242, 245, 255)
+put(d, "SURVIVAL  ·  VOICE CHAT ONLY  ·  26.3", LX, 214 * S, font(20, 700), (140, 196, 255), 0)
 tf = font(76, 900)
-put(d, "話しかけないと、", LX, 252 * S, tf, NAVY, 2 * S)
-put(d, "はじまらない。", LX, 352 * S, tf, NAVY, 2 * S)
+put(d, "話しかけないと、", LX, 252 * S, tf, WHITE, 2 * S)
+put(d, "はじまらない。", LX, 352 * S, tf, WHITE, 2 * S)
 bf = font(26, 500)
-put(d, "チャットのない、声だけのサバイバル。", LX, 478 * S, bf, (60, 70, 96), 1 * S)
-put(d, "近くにいる人の声だけが聞こえます。", LX, 520 * S, bf, (60, 70, 96), 1 * S)
+put(d, "チャットのない、声だけのサバイバル。", LX, 478 * S, bf, (188, 198, 226), 1 * S)
+put(d, "近くにいる人の声だけが聞こえます。", LX, 520 * S, bf, (188, 198, 226), 1 * S)
 # 接続先の札
 af = font(24, 700)
 addr = "mc.kawasaki-n3t.f5.si"
 aw = d.textlength(addr, font=af)
-d.rounded_rectangle([LX, 590 * S, LX + aw + 48 * S, 646 * S], radius=28 * S, fill=NAVY)
-d.text((LX + 24 * S, 600 * S), addr, font=af, fill=(255, 255, 255))
+d.rounded_rectangle([LX, 590 * S, LX + aw + 48 * S, 646 * S], radius=28 * S, fill=WHITE)
+d.text((LX + 24 * S, 600 * S), addr, font=af, fill=NAVY)
 
 img = img.resize((W // S, H // S), Image.LANCZOS).convert("RGB")
 img.save(sys.argv[1], optimize=True)
