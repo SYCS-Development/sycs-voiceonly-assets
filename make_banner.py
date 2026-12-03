@@ -167,21 +167,29 @@ d = ImageDraw.Draw(img)
 
 # 人（小さな直方体の組み合わせ）
 people = []
+groups = []
 
 
-def person(x, y, shirt, pants, hair, skin=(232, 188, 150)):
+def person(x, y, shirt, pants, hair, skin=(232, 188, 150), face="x"):
     z = top[(int(x), int(y))]
     w = 0.5
+    # 描く順がそのまま重なりになる: 奥の腕 → 脚 → 胴 → 手前の腕 → 頭 → 髪
+    arm = tuple(max(0, c - 18) for c in shirt)
     parts = [
+        (x + 0.05, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, arm),     # 奥（-x 側）の腕
         (x + 0.25, y + 0.38, z, 0.5, 0.24, 0.7, pants),          # 脚
         (x + 0.25, y + 0.38, z + 0.7, 0.5, 0.24, 0.75, shirt),   # 胴
-        (x + 0.05, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, shirt),   # 腕
-        (x + 0.75, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, shirt),
-        (x + 0.25, y + 0.25, z + 1.45, 0.5, 0.5, 0.5, skin),     # 頭
-        (x + 0.25, y + 0.25, z + 1.83, 0.5, 0.5, 0.12, hair),    # 髪
+        (x + 0.75, y + 0.38, z + 0.75, 0.2, 0.24, 0.7, arm),     # 手前（+x 側）の腕
+        (x + 0.25, y + 0.25, z + 1.45, 0.5, 0.5, 0.45, skin),    # 頭
+        (x + 0.23, y + 0.23, z + 1.84, 0.54, 0.54, 0.1, hair),   # 髪
     ]
-    for prt in parts:
-        people.append(prt)
+    eye = (30, 30, 44)
+    for e in (0.33, 0.57):  # 目（向いている側の面に 2 つ）
+        if face == "x":
+            parts.append((x + 0.75, y + e, z + 1.64, 0.01, 0.09, 0.09, eye))
+        else:
+            parts.append((x + e, y + 0.75, z + 1.64, 0.09, 0.01, 0.09, eye))
+    groups.append((x + y + 1.0, z, ("group", parts)))
     return P(x + 0.5, y + 0.5, z + 2.1)
 
 
@@ -191,7 +199,7 @@ items = []
 for x, y, z, kind in blocks:
     items.append((x + y, z, ("block", x, y, z, kind)))
 head_a = person(5, 5, (40, 160, 150), (54, 70, 136), (74, 50, 34))
-head_b = person(7, 3, (236, 140, 64), (70, 70, 84), (36, 34, 40))
+head_b = person(7, 3, (236, 140, 64), (70, 70, 84), (36, 34, 40), face="y")
 # 花（細い茎と小さな花びら）
 for fx, fy, col in [(6.2, 6.4, (250, 214, 70)), (8.4, 5.2, (176, 120, 240)), (3.6, 3.6, (255, 255, 255)), (7.6, 6.7, (240, 80, 80)), (2.6, 3.3, (250, 214, 70))]:
     z = top[(int(fx), int(fy))]
@@ -207,6 +215,7 @@ for lx, ly in [(8, 1), (3, 2), (8, 6)]:
 for prt in people:
     x, y, z = prt[0], prt[1], prt[2]
     items.append((x + y + 0.6, z, ("part",) + prt))
+items.extend(groups)
 items.sort(key=lambda it: (it[0], it[1]))
 
 water_faces = []
@@ -228,6 +237,9 @@ for _, _, it in items:
             cuboid(d, x, y, z, 1, 1, 1, LEAF, LEAF, noise=14)
         else:
             cuboid(d, x, y, z, 1, 1, 1, order[kind], order[kind])
+    elif it[0] == "group":
+        for x, y, z, sx, sy, sz, col in it[1]:
+            cuboid(d, x, y, z, sx, sy, sz, col, col, n=1, noise=0)
     else:
         _, x, y, z, sx, sy, sz, col = it[:8]
         lit = len(it) > 8
@@ -246,7 +258,7 @@ d = ImageDraw.Draw(img)
 vo = Image.new("RGBA", img.size, (0, 0, 0, 0))
 vd = ImageDraw.Draw(vo)
 cx, cy = head_a
-for r, a in [(34, 255), (62, 200), (90, 140)]:
+for r, a in [(46, 255), (72, 200), (98, 140)]:
     rr = r * S
     vd.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=-45, end=15, fill=(255, 255, 255, a), width=5 * S)
 img = Image.alpha_composite(img, vo.filter(ImageFilter.GaussianBlur(6 * S)))
